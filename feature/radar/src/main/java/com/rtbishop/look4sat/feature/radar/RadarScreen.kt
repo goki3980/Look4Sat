@@ -185,7 +185,7 @@ private fun RadarScreen(
                 TextButton(onClick = openAr) { Text("AR") }
             }
         }
-        RadarCard(ui.State, Modifier.weight(1f))
+        RadarCard(uiState, Modifier.weight(1f))
     }
 }
 
