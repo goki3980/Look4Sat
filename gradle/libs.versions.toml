@@ -16,6 +16,7 @@ android-gradle-plugin = "9.4.1"
 
 androidx-core-ktx = "1.19.1"
 androidx-core-splashscreen = "1.2.0"
+androidx-camera = "1.4.2"
 androidx-room = "2.8.5"
 
 compose-bom = "2026.09.00"
@@ -44,6 +45,10 @@ android-gradlePlugin = { group = "com.android.tools.build", name = "gradle", ver
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidx-core-ktx" }
 #noinspection UnusedVersionCatalogEntry
 androidx-core-splashscreen = { module = "androidx.core:core-splashscreen", version.ref = "androidx-core-splashscreen" }
+androidx-camera-core = { module = "androidx.camera:camera-core", version.ref = "androidx-camera" }
+androidx-camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "androidx-camera" }
+androidx-camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "androidx-camera" }
+androidx-camera-view = { module = "androidx.camera:camera-view", version.ref = "androidx-camera" }
 #noinspection UnusedVersionCatalogEntry
 androidx-room = { module = "androidx.room:room-ktx", version.ref = "androidx-room" }
 #noinspection UnusedVersionCatalogEntry
@@ -110,3 +115,4 @@ composeDebug = ["compose-debug-manifest", "compose-debug-tooling"]
 unitTest = ["test-coroutines", "test-junit4"]
 #noinspection UnusedVersionCatalogEntry
 androidTest = ["androidTest-junit", "androidTest-espresso"]
+camerax = ["androidx-camera-core", "androidx-camera-camera2", "androidx-camera-lifecycle", "androidx-camera-view"]
