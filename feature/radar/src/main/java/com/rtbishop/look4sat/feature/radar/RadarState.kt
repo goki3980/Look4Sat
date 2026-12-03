@@ -54,6 +54,7 @@ data class RadarState(
     val isTimeAos: Boolean = true,
     val isUtc: Boolean = false,
     val orientationValues: Pair<Float, Float> = 0f to 0f,
+    val magDeclination: Float = 0f,
     val orbitalPos: OrbitalPos? = null,
     val satTrack: List<OrbitalPos> = emptyList(),
     val shouldShowSweep: Boolean = false,
