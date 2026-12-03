@@ -78,6 +78,10 @@ import com.rtbishop.look4sat.core.presentation.isVerticalLayout
 import com.rtbishop.look4sat.core.presentation.layoutPadding
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 
 private enum class RadarPage(val title: String) {
     Transceivers("Transceivers"),
@@ -120,6 +124,11 @@ fun RadarDestination(navigateUp: () -> Unit) {
             )
         }
     }
+    var showAr by rememberSaveable { mutableStateOf(false) }
+    if (showAr) {
+        ArOverlay(uiState = uiState, onClose = { showAr = false })
+        return
+    }
     RadarScreen(
         uiState, viewModel.timeNow, viewModel::onAction, navigateUp,
         requestMicPermission = { permissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
@@ -132,7 +141,8 @@ fun RadarDestination(navigateUp: () -> Unit) {
             } else {
                 saveImage()
             }
-        }
+        },
+        openAr = { showAr = true}
     )
 }
 
@@ -143,7 +153,8 @@ private fun RadarScreen(
     onAction: (RadarAction) -> Unit,
     navigateUp: () -> Unit,
     requestMicPermission: () -> Unit,
-    requestSaveImage: () -> Unit
+    requestSaveImage: () -> Unit,
+    openAr: () -> Unit
 ) {
     val upcomingPass = uiState.currentPass ?: getDefaultPass()
     val addToCalendar: () -> Unit = {
@@ -162,6 +173,7 @@ private fun RadarScreen(
                 IconCard(action = navigateUp, resId = R.drawable.ic_back)
                 TimerRow(timeString = uiState.currentTime, isTimeAos = uiState.isTimeAos)
                 IconCard(action = addToCalendar, resId = R.drawable.ic_calendar)
+                TextButton(onClick = openAr) { Text("AR") }
             }
             TopBar { NextPassRow(pass = upcomingPass, timeNow = timeNow) }
         } else {
@@ -170,6 +182,7 @@ private fun RadarScreen(
                 TimerRow(timeString = uiState.currentTime, isTimeAos = uiState.isTimeAos)
                 NextPassRow(pass = upcomingPass, timeNow = timeNow, modifier = Modifier.weight(1f))
                 IconCard(action = addToCalendar, resId = R.drawable.ic_calendar)
+                TextButton(onClick = openAr) { Text("AR") }
             }
         }
         if (isVertical) {
