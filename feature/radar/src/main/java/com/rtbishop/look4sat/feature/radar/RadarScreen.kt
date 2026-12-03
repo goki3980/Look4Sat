@@ -185,15 +185,7 @@ private fun RadarScreen(
                 TextButton(onClick = openAr) { Text("AR") }
             }
         }
-        if (isVertical) {
-            RadarCard(uiState, Modifier.weight(1f))
-            PagerCard(uiState, onAction, requestMicPermission, requestSaveImage, Modifier.weight(1f))
-        } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                RadarCard(uiState, Modifier.weight(1f))
-                PagerCard(uiState, onAction, requestMicPermission, requestSaveImage, Modifier.weight(1f))
-            }
-        }
+        RadarCard(ui.State, Modifier.weight(1f))
     }
 }
 
