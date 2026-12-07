@@ -20,13 +20,9 @@ package com.rtbishop.look4sat.feature.radar
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.hardware.Sensor
-import android.hardware.SensorEvent
-import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
-import android.view.Surface
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -51,11 +47,8 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -68,7 +61,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -79,9 +71,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.rtbishop.look4sat.core.domain.predict.OrbitalPos
-import kotlin.math.asin
 import kotlin.math.atan
-import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -94,6 +84,8 @@ private val ArSatColor = Color(0xFF00E5FF)
 private val ArAosColor = Color(0xFF4CAF50)
 private val ArLosColor = Color(0xFFF44336)
 private val ArCrossColor = Color(0xFFFFFFFF)
+private val ArSunColor = Color(0xFFFFEB3B)
+private val ArMoonColor = Color(0xFFCFD8DC)
 private val ArPanelColor = Color(0x99000000)
 
 // Vector in camera frame: x = right, y = up, z = forward (into the scene)
@@ -104,7 +96,7 @@ private fun OrbitalPos.elDeg(): Double = Math.toDegrees(elevation.toDouble())
 
 /**
  * Converts a direction given by azimuth/elevation (degrees, measured from magnetic north)
- * to the camera frame, using the device rotation matrix (row-major 3x3, device -> world ENU).
+ * to the camera frame, using the device rotation matrix (row-major 3x3, screen frame -> world ENU).
  * The rear camera looks along the device -Z axis.
  */
 private fun toCamera(rot: FloatArray, azDeg: Double, elDeg: Double): ArVec {
@@ -143,8 +135,8 @@ private fun cameraFovDeg(context: Context): Pair<Double, Double>? {
 @Composable
 internal fun ArOverlay(uiState: RadarState, onClose: () -> Unit) {
     val context = LocalContext.current
-    val view = LocalView.current
     val textMeasurer = rememberTextMeasurer()
+    remember { PointingConfig.init(context) }
     BackHandler(onBack = onClose)
 
     // --- Camera permission ---
@@ -161,55 +153,19 @@ internal fun ArOverlay(uiState: RadarState, onClose: () -> Unit) {
         if (!hasPermission) permissionLauncher.launch(Manifest.permission.CAMERA)
     }
 
-    // --- Orientation sensor ---
-    val rotationState = remember { mutableStateOf<FloatArray?>(null) }
-    var sensorAccuracy by remember { mutableIntStateOf(SensorManager.SENSOR_STATUS_ACCURACY_HIGH) }
-    var hasSensor by remember { mutableStateOf(true) }
-    DisposableEffect(Unit) {
-        val sm = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
-        val sensor = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
-        val matrix = FloatArray(9)
-        val remapped = FloatArray(9)
-        val listener = object : SensorEventListener {
-            override fun onSensorChanged(event: SensorEvent) {
-                SensorManager.getRotationMatrixFromVector(matrix, event.values)
-                when (view.display?.rotation ?: Surface.ROTATION_0) {
-                    Surface.ROTATION_90 -> SensorManager.remapCoordinateSystem(
-                        matrix, SensorManager.AXIS_Y, SensorManager.AXIS_MINUS_X, remapped
-                    )
-                    Surface.ROTATION_180 -> SensorManager.remapCoordinateSystem(
-                        matrix, SensorManager.AXIS_MINUS_X, SensorManager.AXIS_MINUS_Y, remapped
-                    )
-                    Surface.ROTATION_270 -> SensorManager.remapCoordinateSystem(
-                        matrix, SensorManager.AXIS_MINUS_Y, SensorManager.AXIS_X, remapped
-                    )
-                    else -> matrix.copyInto(remapped)
-                }
-                rotationState.value = remapped.copyOf()
-            }
-
-            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
-                sensorAccuracy = accuracy
-            }
-        }
-        if (sensor != null) {
-            sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
-        } else {
-            hasSensor = false
-        }
-        onDispose { sm.unregisterListener(listener) }
-    }
-
-    // --- Camera field of view and manual calibration ---
+    // --- Orientation sensor (shared helper) and camera field of view ---
+    val rotation = rememberRotation(0.3f)
     val fov = remember { cameraFovDeg(context) ?: (68.0 to 52.0) }
     var showCalibration by rememberSaveable { mutableStateOf(false) }
-    var azOffset by rememberSaveable { mutableStateOf(0f) }
-    var elOffset by rememberSaveable { mutableStateOf(0f) }
-    var fovScale by rememberSaveable { mutableStateOf(1f) }
 
     val decl = uiState.magDeclination
+    val azOffset = PointingConfig.azOffset
+    val elOffset = PointingConfig.elOffset
+    val fovScale = PointingConfig.fovScale
     val pos = uiState.orbitalPos
     val track = uiState.satTrack
+    val satAbove = pos != null && pos.aboveHorizon
+    val target: OrbitalPos? = if (satAbove) pos else track.firstOrNull()
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         if (hasPermission) ArCameraPreview(Modifier.fillMaxSize())
@@ -220,23 +176,41 @@ internal fun ArOverlay(uiState: RadarState, onClose: () -> Unit) {
             val cx = w / 2f
             val cy = h / 2f
             drawCrosshair(cx, cy)
-            val rot = rotationState.value ?: return@Canvas
+            val rot = rotation.matrix ?: return@Canvas
 
             // Pixel focal length: the preview is scaled to fill the screen (center crop)
             val fLong = max(w, h) / (2f * tan(Math.toRadians(fov.first / 2.0)).toFloat())
             val fShort = min(w, h) / (2f * tan(Math.toRadians(fov.second / 2.0)).toFloat())
             val focal = max(fLong, fShort) * fovScale
 
-            fun camOf(p: OrbitalPos): ArVec =
-                toCamera(rot, p.azDeg() - decl - azOffset, p.elDeg() - elOffset)
+            fun camOf(azDeg: Double, elDeg: Double): ArVec =
+                toCamera(rot, azDeg - decl - azOffset, elDeg - elOffset)
+
+            fun camOfPos(p: OrbitalPos): ArVec = camOf(p.azDeg(), p.elDeg())
 
             fun screenOf(c: ArVec): Offset? =
                 if (c.z > 0.05f) Offset(cx + c.x / c.z * focal, cy - c.y / c.z * focal) else null
 
+            // Sun and Moon: handy for checking that the AR view matches the real sky
+            uiState.sunPosition?.let { sun ->
+                val sunEl = sun.elevation.toDouble()
+                if (sunEl > -1.0) {
+                    screenOf(camOf(sun.azimuth.toDouble(), sunEl))
+                        ?.let { drawBody(it, ArSunColor, "Солнце", true, textMeasurer) }
+                }
+            }
+            uiState.moonPosition?.let { moon ->
+                val moonEl = moon.elevation.toDouble()
+                if (moonEl > -1.0) {
+                    screenOf(camOf(moon.azimuth.toDouble(), moonEl))
+                        ?.let { drawBody(it, ArMoonColor, "Луна", false, textMeasurer) }
+                }
+            }
+
             // Track polyline from AOS to LOS
             var prev: Offset? = null
             for (p in track) {
-                val s = screenOf(camOf(p))
+                val s = screenOf(camOfPos(p))
                 val last = prev
                 if (last != null && s != null) {
                     drawLine(ArTrackColor, last, s, strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round)
@@ -244,25 +218,23 @@ internal fun ArOverlay(uiState: RadarState, onClose: () -> Unit) {
                 prev = s
             }
             track.firstOrNull()?.let { p ->
-                screenOf(camOf(p))?.let { drawDot(it, ArAosColor, 7.dp.toPx(), "AOS", textMeasurer) }
+                screenOf(camOfPos(p))?.let { drawDot(it, ArAosColor, 7.dp.toPx(), "AOS", textMeasurer) }
             }
             track.lastOrNull()?.let { p ->
-                screenOf(camOf(p))?.let { drawDot(it, ArLosColor, 7.dp.toPx(), "LOS", textMeasurer) }
+                screenOf(camOfPos(p))?.let { drawDot(it, ArLosColor, 7.dp.toPx(), "LOS", textMeasurer) }
             }
 
             // Satellite marker (only while above the horizon)
-            val satAbove = pos != null && pos.aboveHorizon
             if (pos != null && satAbove) {
-                screenOf(camOf(pos))?.let { s ->
+                screenOf(camOfPos(pos))?.let { s ->
                     drawCircle(ArSatColor, 16.dp.toPx(), s, style = Stroke(3.dp.toPx()))
                     drawDot(s, ArSatColor, 5.dp.toPx(), uiState.currentPass?.name, textMeasurer)
                 }
             }
 
             // Guide arrow towards the satellite (or the pass start) when it is off screen
-            val target: OrbitalPos? = if (satAbove) pos else track.firstOrNull()
             if (target != null) {
-                val c = camOf(target)
+                val c = camOfPos(target)
                 val s = screenOf(c)
                 val onScreen = s != null && s.x in 0f..w && s.y in 0f..h
                 if (!onScreen) drawGuideArrow(cx, cy, Offset(c.x, -c.y), min(w, h) * 0.3f)
@@ -281,6 +253,7 @@ internal fun ArOverlay(uiState: RadarState, onClose: () -> Unit) {
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Button(onClick = onClose) { Text("X") }
+                Box(modifier = Modifier.background(ArPanelColor)) { AxisButton() }
                 Text(
                     text = (if (uiState.isTimeAos) "AOS " else "LOS ") + uiState.currentTime,
                     color = Color.White,
@@ -290,26 +263,45 @@ internal fun ArOverlay(uiState: RadarState, onClose: () -> Unit) {
             }
             Column(modifier = Modifier.fillMaxWidth()) {
                 if (!hasPermission) ArInfoText("Нужен доступ к камере")
-                if (!hasSensor) ArInfoText("В телефоне нет датчика ориентации")
-                if (hasSensor && sensorAccuracy <= SensorManager.SENSOR_STATUS_ACCURACY_LOW) {
+                if (!rotation.available) ArInfoText("В телефоне нет датчика ориентации")
+                if (rotation.available && rotation.accuracy <= SensorManager.SENSOR_STATUS_ACCURACY_LOW) {
                     ArInfoText("Компас неточен: покрутите телефон «восьмёркой»")
                 }
                 if (track.isEmpty()) ArInfoText("Для этого КА нет трека")
+                uiState.sunPosition?.let { sun ->
+                    val sunEl = sun.elevation.toDouble()
+                    if (sunEl > -1.0) {
+                        ArInfoText("Солнце: Az %.0f°  El %.0f°".format(sun.azimuth.toDouble(), sunEl))
+                    }
+                }
                 if (pos != null) {
                     ArInfoText("КА: Az %.0f°  El %.0f°".format(pos.azDeg(), pos.elDeg()))
                 }
-                ArReadout(rotationState, decl, azOffset, elOffset)
+                ArReadout(rotation, decl, target, if (satAbove) "КА" else "AOS")
                 TextButton(onClick = { showCalibration = !showCalibration }) {
                     Text(if (showCalibration) "Скрыть калибровку" else "Калибровка")
                 }
                 if (showCalibration) {
                     Column(modifier = Modifier.fillMaxWidth().background(ArPanelColor).padding(8.dp)) {
                         Text("Азимут: %.1f°".format(azOffset), color = Color.White)
-                        Slider(value = azOffset, onValueChange = { azOffset = it }, valueRange = -30f..30f)
+                        Slider(
+                            value = azOffset,
+                            onValueChange = { PointingConfig.setAzOffset(it) },
+                            valueRange = -30f..30f
+                        )
                         Text("Высота: %.1f°".format(elOffset), color = Color.White)
-                        Slider(value = elOffset, onValueChange = { elOffset = it }, valueRange = -15f..15f)
+                        Slider(
+                            value = elOffset,
+                            onValueChange = { PointingConfig.setElOffset(it) },
+                            valueRange = -15f..15f
+                        )
                         Text("Масштаб поля зрения: %.2f".format(fovScale), color = Color.White)
-                        Slider(value = fovScale, onValueChange = { fovScale = it }, valueRange = 0.7f..1.3f)
+                        Slider(
+                            value = fovScale,
+                            onValueChange = { PointingConfig.setFovScale(it) },
+                            valueRange = 0.7f..1.3f
+                        )
+                        TextButton(onClick = { PointingConfig.resetCalibration() }) { Text("Сбросить") }
                     }
                 }
             }
@@ -327,13 +319,29 @@ private fun ArInfoText(text: String) {
     )
 }
 
-// Shows where the camera is pointing; reads the sensor state itself so only this text recomposes
+// Shows where the camera and the antenna axis point; reads the sensor state itself
+// so only these lines recompose on every sensor update
 @Composable
-private fun ArReadout(rotation: State<FloatArray?>, decl: Float, azOffset: Float, elOffset: Float) {
-    val rot = rotation.value ?: return
-    val el = Math.toDegrees(asin((-rot[8]).toDouble().coerceIn(-1.0, 1.0))) + elOffset
-    val az = (Math.toDegrees(atan2((-rot[2]).toDouble(), (-rot[5]).toDouble())) + decl + azOffset + 720.0) % 360.0
-    ArInfoText("Камера: Az %.0f°  El %.0f°".format(az, el))
+private fun ArReadout(rotation: RotationHolder, decl: Float, target: OrbitalPos?, targetLabel: String) {
+    val rot = rotation.matrix ?: return
+    val azOffset = PointingConfig.azOffset
+    val elOffset = PointingConfig.elOffset
+    val camera = axisPointing(rot, 0)
+    val camAz = normalizeDeg(camera.azimuth + decl + azOffset)
+    val camEl = camera.elevation + elOffset
+    ArInfoText("Камера: Az %.0f°  El %.0f°".format(camAz, camEl))
+    val axis = PointingConfig.axisIndex
+    val antenna = axisPointing(rot, axis)
+    val acAz = normalizeDeg(antenna.azimuth + decl + azOffset)
+    val acEl = antenna.elevation + elOffset
+    if (axis != 0) {
+        ArInfoText("АС (${AXIS_LABELS[axis]}): Az %.0f°  El %.0f°".format(acAz, acEl))
+    }
+    if (target != null) {
+        val dAz = ((target.azDeg() - acAz + 540.0) % 360.0) - 180.0
+        val dEl = target.elDeg() - acEl
+        ArInfoText("АС → %s: ΔAz %+.0f°  ΔEl %+.0f°".format(targetLabel, dAz, dEl))
+    }
 }
 
 @Composable
@@ -389,6 +397,30 @@ private fun DrawScope.drawDot(
             style = TextStyle(color = Color.White, fontSize = 13.sp)
         )
     }
+}
+
+// Sun (with rays) or Moon marker
+private fun DrawScope.drawBody(
+    center: Offset, color: Color, label: String, rays: Boolean, textMeasurer: TextMeasurer
+) {
+    val r = 11.dp.toPx()
+    if (rays) {
+        for (i in 0 until 8) {
+            val a = i * Math.PI / 4.0
+            val dx = cos(a).toFloat()
+            val dy = sin(a).toFloat()
+            val from = Offset(center.x + dx * (r + 4.dp.toPx()), center.y + dy * (r + 4.dp.toPx()))
+            val to = Offset(center.x + dx * (r + 12.dp.toPx()), center.y + dy * (r + 12.dp.toPx()))
+            drawLine(color, from, to, 2.dp.toPx())
+        }
+    }
+    drawCircle(color, r, center)
+    drawText(
+        textMeasurer,
+        label,
+        topLeft = Offset(center.x + r + 16.dp.toPx(), center.y - 9.dp.toPx()),
+        style = TextStyle(color = Color.White, fontSize = 13.sp)
+    )
 }
 
 private fun DrawScope.drawGuideArrow(cx: Float, cy: Float, dir: Offset, radius: Float) {
