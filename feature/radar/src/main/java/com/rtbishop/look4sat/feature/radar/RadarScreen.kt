@@ -1,3 +1,4 @@
+
 /*
  * Look4Sat. Amateur radio satellite tracker and pass predictor.
  * Copyright (C) 2019-2026 Arty Bishop and contributors.
@@ -82,12 +83,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-
-private enum class RadarPage(val title: String) {
-    Transceivers("Transceivers"),
-    Calculator("Calculator"),
-    Sstv("SSTV")
-}
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import kotlin.math.min
+import kotlin.math.round
 
 @Composable
 fun RadarDestination(navigateUp: () -> Unit) {
@@ -190,75 +195,6 @@ private fun RadarScreen(
 }
 
 @Composable
-private fun PagerCard(
-    uiState: RadarState,
-    onAction: (RadarAction) -> Unit,
-    requestMicPermission: () -> Unit,
-    requestSaveImage: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val hasCalculatorPage = remember(uiState.transceivers.transmitters) {
-        uiState.transceivers.transmitters.any(DopplerFrequencyCalculator::isNamedLinearTransponder)
-    }
-    val pages = remember(hasCalculatorPage) {
-        buildList {
-            add(RadarPage.Transceivers)
-            if (hasCalculatorPage) add(RadarPage.Calculator)
-            add(RadarPage.Sstv)
-        }
-    }
-    val pagerState = rememberPagerState(pageCount = { pages.size })
-    val coroutineScope = rememberCoroutineScope()
-
-    LaunchedEffect(pages.size) {
-        val lastPage = pages.lastIndex
-        if (pagerState.currentPage > lastPage) pagerState.scrollToPage(lastPage)
-    }
-
-    ElevatedCard(modifier = modifier) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            val selectedTabIndex = pagerState.currentPage.coerceIn(0, pages.lastIndex)
-            PrimaryTabRow(selectedTabIndex = selectedTabIndex) {
-                pages.forEachIndexed { index, page ->
-                    Tab(
-                        selected = selectedTabIndex == index,
-                        onClick = { coroutineScope.launch { pagerState.animateScrollToPage(index) } },
-                        text = { Text(text = page.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    )
-                }
-            }
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxSize()
-            ) { pageIndex ->
-                when (pages[pageIndex]) {
-                    RadarPage.Transceivers -> TransceiversPage(
-                        transceivers = uiState.transceivers.transmitters,
-                        selectedUuid = uiState.transceivers.selectedUuid,
-                        radioControl = uiState.radioControl,
-                        onAction = onAction
-                    )
-                    RadarPage.Calculator -> CalculatorPage(
-                        transceivers = uiState.transceivers.transmitters,
-                        selectedUuid = uiState.transceivers.selectedUuid,
-                        orbitalPos = uiState.orbitalPos,
-                        onAction = onAction,
-                        calculatorOffsetKHz = uiState.calculatorOffsetKHz
-                    )
-                    RadarPage.Sstv -> SstvPage(
-                        sstv = uiState.sstv,
-                        dopplerFrequency = uiState.transceivers.selectedFrequency?.let { formatFrequency(it) },
-                        onAction = onAction,
-                        requestMicPermission = requestMicPermission,
-                        requestSaveImage = requestSaveImage
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun RadarCard(uiState: RadarState, modifier: Modifier = Modifier) {
     val satellitePos = uiState.orbitalPos
     val shouldAnimateBorder = satellitePos?.aboveHorizon == true && satellitePos.eclipsed
@@ -281,8 +217,59 @@ private fun RadarCard(uiState: RadarState, modifier: Modifier = Modifier) {
             shape = MaterialTheme.shapes.medium
         )
     } else Modifier
+
+    // Antenna axis direction (shared settings with the AR screen)
+    val context = LocalContext.current
+    remember { PointingConfig.init(context) }
+    val rotation = rememberRotation(0.15f)
+    val declination = rememberUpdatedState(uiState.magDeclination)
+    val lastAzimuth = remember { floatArrayOf(0f) }
+    val aim by remember {
+        derivedStateOf {
+            val matrix = rotation.matrix
+            if (matrix == null) {
+                null
+            } else {
+                val pointing = axisPointing(matrix, PointingConfig.axisIndex)
+                // Keep the last azimuth while the axis points almost straight up or down
+                if (pointing.horizontal > 0.05f) lastAzimuth[0] = pointing.azimuth
+                val azimuth = normalizeDeg(lastAzimuth[0] + declination.value + PointingConfig.azOffset)
+                val elevation = pointing.elevation + PointingConfig.elOffset
+                Pair(round(azimuth * 5f) / 5f, round(elevation * 5f) / 5f)
+            }
+        }
+    }
+
+    // Zoom (pinch) and pan (drag) of the radar, double tap resets
+    var zoom by rememberSaveable { mutableStateOf(1f) }
+    var panX by rememberSaveable { mutableStateOf(0f) }
+    var panY by rememberSaveable { mutableStateOf(0f) }
+    var boxSize by remember { mutableStateOf(IntSize.Zero) }
+
     ElevatedCard(modifier = modifier.then(borderModifier)) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .onSizeChanged { boxSize = it }
+                .pointerInput(Unit) {
+                    detectTapGestures(onDoubleTap = {
+                        zoom = 1f
+                        panX = 0f
+                        panY = 0f
+                    })
+                }
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, gestureZoom, _ ->
+                        val newZoom = (zoom * gestureZoom).coerceIn(1f, 5f)
+                        val side = min(boxSize.width, boxSize.height).toFloat()
+                        val maxPan = (newZoom - 1f) * side / 2f
+                        zoom = newZoom
+                        panX = (panX + pan.x).coerceIn(-maxPan, maxPan)
+                        panY = (panY + pan.y).coerceIn(-maxPan, maxPan)
+                    }
+                }
+        ) {
             val position = uiState.orbitalPos
             if (position == null) {
                 ElevatedCard(modifier = Modifier.fillMaxSize()) {
@@ -296,12 +283,42 @@ private fun RadarCard(uiState: RadarState, modifier: Modifier = Modifier) {
                     shouldShowSweep = uiState.shouldShowSweep,
                     shouldUseCompass = uiState.shouldUseCompass,
                     shouldFlipRadar = uiState.shouldFlipRadar,
-                    modifier = Modifier.align(Alignment.Center),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .graphicsLayer {
+                            scaleX = zoom
+                            scaleY = zoom
+                            translationX = panX
+                            translationY = panY
+                        },
                     sunPosition = uiState.sunPosition,
                     moonPosition = uiState.moonPosition,
+                    aimAzimElev = aim,
                 )
                 PositionOverlay(position)
+                AxisButton(Modifier.align(Alignment.TopCenter))
+                aim?.let { AimReadout(it, position, Modifier.align(Alignment.BottomCenter)) }
+                if (zoom > 1.02f) {
+                    Text(
+                        text = "×%.1f".format(zoom),
+                        fontSize = 12.sp,
+                        modifier = Modifier.align(Alignment.CenterEnd).padding(end = 6.dp)
+                    )
+                }
             }
+        }
+    }
+}
+
+// Where the antenna axis points now and how far it is from the satellite
+@Composable
+private fun AimReadout(aim: Pair<Float, Float>, position: OrbitalPos, modifier: Modifier = Modifier) {
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("АС  Az %.0f°  El %.0f°".format(aim.first, aim.second), fontSize = 12.sp)
+        if (position.elevation > 0) {
+            val dAz = ((position.azimuth.toDegrees() - aim.first + 540.0) % 360.0) - 180.0
+            val dEl = position.elevation.toDegrees() - aim.second
+            Text("Δ до КА  Az %+.0f°  El %+.0f°".format(dAz, dEl), fontSize = 12.sp)
         }
     }
 }
