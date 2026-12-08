@@ -104,7 +104,14 @@ class RadarViewModel(
         collectStationPositionChanges()
         collectPassAndStartTickLoop()
         collectRadioTrackingState()
-        _uiState.update { it.copy(magDeclination = magDeclination.toFloat()) }
+        _uiState.update {
+          it.copy(
+            magDeclination = magDeclination.toFloat(),
+            stationLat = stationPos.latitude.toDouble(),
+            stationLon = stationPos.longitude.toDouble(),
+            hasStation = true
+          )
+        }
     }
 
     // Starts sensor collection if not already running.
@@ -155,7 +162,14 @@ class RadarViewModel(
                 if (stationPos != newPos) {
                     stationPos = newPos
                     magDeclination = sensorsRepo.getMagDeclination(stationPos)
-                    _uiState.update { it.copy(magDeclination = magDeclination.toFloat()) }
+                    _uiState.update {
+                      it.copy(
+                         magDeclination = magDeclination.toFloat(),
+                         stationLat = stationPos.latitude.toDouble(),
+                         stationLon = stationPos.longitude.toDouble(),
+                         hasStation = true
+                      )
+                    }
                     lastCelestialUpdateMs = 0L // force celestial recompute on next tick
                     val pass = _uiState.value.currentPass ?: return@collect
                     if (!pass.isDeepSpace) {
