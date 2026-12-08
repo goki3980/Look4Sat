@@ -87,28 +87,25 @@ object PointingConfig {
         prefs?.edit()?.putInt("axis", index)?.apply()
     }
 
-    @JvmName("updateAzOffset")
-    fun setAzOffset(value: Float) {
+    fun updateAzOffset(value: Float) {
         azOffset = value
         prefs?.edit()?.putFloat("azOffset", value)?.apply()
     }
 
-    @JvmName("updateElOffset")
-    fun setElOffset(value: Float) {
+    fun updateElOffset(value: Float) {
         elOffset = value
         prefs?.edit()?.putFloat("elOffset", value)?.apply()
     }
 
-    @JvmName("updateFovScale")
-    fun setFovScale(value: Float) {
+    fun updateFovScale(value: Float) {
         fovScale = value
         prefs?.edit()?.putFloat("fovScale", value)?.apply()
     }
 
     fun resetCalibration() {
-        setAzOffset(0f)
-        setElOffset(0f)
-        setFovScale(1f)
+        updateAzOffset(0f)
+        updateElOffset(0f)
+        updateFovScale(1f)
     }
 }
 
