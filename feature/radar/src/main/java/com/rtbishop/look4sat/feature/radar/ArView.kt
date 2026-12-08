@@ -20,18 +20,24 @@ package com.rtbishop.look4sat.feature.radar
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.hardware.Sensor
 import android.hardware.SensorManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CameraMetadata
+import android.hardware.camera2.CaptureRequest
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,8 +57,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -60,21 +68,27 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.rtbishop.look4sat.core.domain.predict.OrbitalPos
+import kotlin.math.asin
 import kotlin.math.atan
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.round
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tan
@@ -111,8 +125,10 @@ private fun toCamera(rot: FloatArray, azDeg: Double, elDeg: Double): ArVec {
     return ArVec(x.toFloat(), y.toFloat(), z.toFloat())
 }
 
-// Returns (field of view along the long sensor side, along the short side) in degrees
-private fun cameraFovDeg(context: Context): Pair<Double, Double>? {
+// Field of view along the long and the short side of the camera image, degrees, and where it came from
+private class ArFov(val longDeg: Double, val shortDeg: Double, val source: String)
+
+private fun cameraFov(context: Context): ArFov? {
     return try {
         val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
         val id = manager.cameraIdList.firstOrNull {
@@ -120,16 +136,83 @@ private fun cameraFovDeg(context: Context): Pair<Double, Double>? {
                 CameraCharacteristics.LENS_FACING_BACK
         } ?: return null
         val chars = manager.getCameraCharacteristics(id)
+        // Best source: the lens calibration reported by the phone (focal length in pixels)
+        val intrinsics = chars.get(CameraCharacteristics.LENS_INTRINSIC_CALIBRATION)
+        val array = chars.get(CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE)
+        if (intrinsics != null && intrinsics.size >= 2 && array != null && intrinsics[0] > 0f && intrinsics[1] > 0f) {
+            val a = Math.toDegrees(2.0 * atan(array.width() / (2.0 * intrinsics[0])))
+            val b = Math.toDegrees(2.0 * atan(array.height() / (2.0 * intrinsics[1])))
+            return ArFov(max(a, b), min(a, b), "калибровка объектива")
+        }
+        // Fallback: physical sensor size and focal length
         val size = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE) ?: return null
         val focal = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
             ?.firstOrNull() ?: return null
         val longSide = max(size.width, size.height).toDouble()
         val shortSide = min(size.width, size.height).toDouble()
         val f = focal.toDouble()
-        Math.toDegrees(2.0 * atan(longSide / (2.0 * f))) to Math.toDegrees(2.0 * atan(shortSide / (2.0 * f)))
+        ArFov(
+            Math.toDegrees(2.0 * atan(longSide / (2.0 * f))),
+            Math.toDegrees(2.0 * atan(shortSide / (2.0 * f))),
+            "размер матрицы и фокусное расстояние"
+        )
     } catch (e: Exception) {
         null
     }
+}
+
+// Pixel focal length: the preview is scaled to fill the screen (center crop)
+private fun focalPx(w: Float, h: Float, fov: ArFov, scale: Float): Float {
+    val fLong = max(w, h) / (2f * tan(Math.toRadians(fov.longDeg / 2.0)).toFloat())
+    val fShort = min(w, h) / (2f * tan(Math.toRadians(fov.shortDeg / 2.0)).toFloat())
+    return max(fLong, fShort) * scale
+}
+
+private fun isAutoTimeOn(context: Context): Boolean = try {
+    Settings.Global.getInt(context.contentResolver, Settings.Global.AUTO_TIME, 1) == 1
+} catch (e: Exception) {
+    true
+}
+
+// Our own Sun position when the station coordinates are known, otherwise the radar's one
+private fun computeSun(state: RadarState): SunAzEl? {
+    return if (state.hasStation) {
+        SunCalc.position(System.currentTimeMillis(), state.stationLat, state.stationLon)
+    } else {
+        state.sunPosition?.let { SunAzEl(it.azimuth.toDouble(), it.elevation.toDouble()) }
+    }
+}
+
+private class AlignResult(val message: String, val done: Boolean)
+
+/**
+ * Calibration on the real Sun: the user taps the centre of the Sun's disc in the camera image,
+ * the tap is converted to a direction in the world and compared with the calculated Sun position.
+ * The difference becomes the azimuth and elevation correction.
+ */
+private fun alignToSun(rot: FloatArray?, state: RadarState, tap: Offset, size: IntSize, fov: ArFov): AlignResult {
+    if (rot == null) return AlignResult("Нет данных датчика ориентации", false)
+    if (size.width == 0 || size.height == 0) return AlignResult("Экран ещё не готов", false)
+    val sun = computeSun(state) ?: return AlignResult("Нет данных о положении Солнца", false)
+    if (sun.elevation < 2.0) return AlignResult("Солнце ниже 2° над горизонтом, юстировка неточна", false)
+    val w = size.width.toFloat()
+    val h = size.height.toFloat()
+    val focal = focalPx(w, h, fov, PointingConfig.fovScale)
+    // Tapped direction in the camera frame (z forward) -> device frame (-Z forward) -> world
+    val dx = (tap.x - w / 2f) / focal
+    val dy = -(tap.y - h / 2f) / focal
+    val dz = -1f
+    val e = rot[0] * dx + rot[1] * dy + rot[2] * dz
+    val n = rot[3] * dx + rot[4] * dy + rot[5] * dz
+    val u = rot[6] * dx + rot[7] * dy + rot[8] * dz
+    val len = sqrt(e * e + n * n + u * u)
+    val measuredEl = Math.toDegrees(asin((u / len).toDouble().coerceIn(-1.0, 1.0)))
+    val measuredAzMag = Math.toDegrees(atan2(e.toDouble(), n.toDouble()))
+    val azOffset = ((sun.azimuth - state.magDeclination - measuredAzMag + 540.0) % 360.0) - 180.0
+    val elOffset = sun.elevation - measuredEl
+    PointingConfig.updateAzOffset(azOffset.toFloat())
+    PointingConfig.updateElOffset(elOffset.toFloat())
+    return AlignResult("Юстировка по Солнцу: Az %+.1f°, El %+.1f°".format(azOffset, elOffset), true)
 }
 
 @Composable
@@ -155,8 +238,17 @@ internal fun ArOverlay(uiState: RadarState, onClose: () -> Unit) {
 
     // --- Orientation sensor (shared helper) and camera field of view ---
     val rotation = rememberRotation(0.3f)
-    val fov = remember { cameraFovDeg(context) ?: (68.0 to 52.0) }
+    val fov = remember { cameraFov(context) ?: ArFov(68.0, 52.0, "запасное значение") }
+    val autoTime = remember { isAutoTimeOn(context) }
+    val hasGyro = remember {
+        (context.getSystemService(Context.SENSOR_SERVICE) as SensorManager)
+            .getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null
+    }
     var showCalibration by rememberSaveable { mutableStateOf(false) }
+    var alignMode by remember { mutableStateOf(false) }
+    var alignMessage by remember { mutableStateOf("") }
+    var boxSize by remember { mutableStateOf(IntSize.Zero) }
+    val latestState by rememberUpdatedState(uiState)
 
     val decl = uiState.magDeclination
     val azOffset = PointingConfig.azOffset
@@ -166,8 +258,25 @@ internal fun ArOverlay(uiState: RadarState, onClose: () -> Unit) {
     val track = uiState.satTrack
     val satAbove = pos != null && pos.aboveHorizon
     val target: OrbitalPos? = if (satAbove) pos else track.firstOrNull()
+    val sunNow = remember(uiState.currentTime, uiState.hasStation, uiState.stationLat, uiState.stationLon) {
+        computeSun(uiState)
+    }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .onSizeChanged { boxSize = it }
+            .pointerInput(alignMode) {
+                if (alignMode) {
+                    detectTapGestures { tap ->
+                        val result = alignToSun(rotation.matrix, latestState, tap, boxSize, fov)
+                        alignMessage = result.message
+                        if (result.done) alignMode = false
+                    }
+                }
+            }
+    ) {
         if (hasPermission) ArCameraPreview(Modifier.fillMaxSize())
 
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -178,10 +287,7 @@ internal fun ArOverlay(uiState: RadarState, onClose: () -> Unit) {
             drawCrosshair(cx, cy)
             val rot = rotation.matrix ?: return@Canvas
 
-            // Pixel focal length: the preview is scaled to fill the screen (center crop)
-            val fLong = max(w, h) / (2f * tan(Math.toRadians(fov.first / 2.0)).toFloat())
-            val fShort = min(w, h) / (2f * tan(Math.toRadians(fov.second / 2.0)).toFloat())
-            val focal = max(fLong, fShort) * fovScale
+            val focal = focalPx(w, h, fov, fovScale)
 
             fun camOf(azDeg: Double, elDeg: Double): ArVec =
                 toCamera(rot, azDeg - decl - azOffset, elDeg - elOffset)
@@ -191,19 +297,20 @@ internal fun ArOverlay(uiState: RadarState, onClose: () -> Unit) {
             fun screenOf(c: ArVec): Offset? =
                 if (c.z > 0.05f) Offset(cx + c.x / c.z * focal, cy - c.y / c.z * focal) else null
 
-            // Sun and Moon: handy for checking that the AR view matches the real sky
-            uiState.sunPosition?.let { sun ->
-                val sunEl = sun.elevation.toDouble()
-                if (sunEl > -1.0) {
-                    screenOf(camOf(sun.azimuth.toDouble(), sunEl))
-                        ?.let { drawBody(it, ArSunColor, "Солнце", true, textMeasurer) }
+            // Sun and Moon drawn with their real angular size (about 0.5 degree) so that the ring
+            // can be compared with the real disc in the camera image
+            val bodyRadius = max((focal * tan(Math.toRadians(SunCalc.angularRadiusDeg))).toFloat(), 8.dp.toPx())
+            sunNow?.let { sun ->
+                if (sun.elevation > -1.0) {
+                    screenOf(camOf(sun.azimuth, sun.elevation))
+                        ?.let { drawBodyRing(it, bodyRadius, ArSunColor, "Солнце", textMeasurer) }
                 }
             }
             uiState.moonPosition?.let { moon ->
                 val moonEl = moon.elevation.toDouble()
                 if (moonEl > -1.0) {
                     screenOf(camOf(moon.azimuth.toDouble(), moonEl))
-                        ?.let { drawBody(it, ArMoonColor, "Луна", false, textMeasurer) }
+                        ?.let { drawBodyRing(it, bodyRadius, ArMoonColor, "Луна", textMeasurer) }
                 }
             }
 
@@ -268,42 +375,67 @@ internal fun ArOverlay(uiState: RadarState, onClose: () -> Unit) {
                     ArInfoText("Компас неточен: покрутите телефон «восьмёркой»")
                 }
                 if (track.isEmpty()) ArInfoText("Для этого КА нет трека")
-                uiState.sunPosition?.let { sun ->
-                    val sunEl = sun.elevation.toDouble()
-                    if (sunEl > -1.0) {
-                        ArInfoText("Солнце: Az %.0f°  El %.0f°".format(sun.azimuth.toDouble(), sunEl))
+                if (!autoTime) {
+                    ArInfoText("Автоопределение времени выключено: ошибка часов в 1 с даёт до 1° ошибки")
+                }
+                if (alignMode) ArInfoText("Нажмите на центр диска Солнца (лучше ближе к центру экрана)")
+                if (alignMessage.isNotEmpty()) ArInfoText(alignMessage)
+                sunNow?.let { sun ->
+                    if (sun.elevation > -1.0) {
+                        ArInfoText("Солнце: Az %.1f°  El %.1f°".format(sun.azimuth, sun.elevation))
+                    }
+                }
+                uiState.moonPosition?.let { moon ->
+                    val moonEl = moon.elevation.toDouble()
+                    if (moonEl > -1.0) {
+                        ArInfoText("Луна: Az %.1f°  El %.1f°".format(moon.azimuth.toDouble(), moonEl))
                     }
                 }
                 if (pos != null) {
                     ArInfoText("КА: Az %.0f°  El %.0f°".format(pos.azDeg(), pos.elDeg()))
                 }
                 ArReadout(rotation, decl, target, if (satAbove) "КА" else "AOS")
-                TextButton(onClick = { showCalibration = !showCalibration }) {
-                    Text(if (showCalibration) "Скрыть калибровку" else "Калибровка")
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(onClick = {
+                        alignMode = !alignMode
+                        if (alignMode) alignMessage = ""
+                    }) {
+                        Text(if (alignMode) "Отмена" else "Юстировка по Солнцу")
+                    }
+                    TextButton(onClick = { showCalibration = !showCalibration }) {
+                        Text(if (showCalibration) "Скрыть калибровку" else "Калибровка")
+                    }
                 }
                 if (showCalibration) {
                     Column(modifier = Modifier.fillMaxWidth().background(ArPanelColor).padding(8.dp)) {
-                        Text("Азимут: %.1f°".format(azOffset), color = Color.White)
-                        Slider(
-                            value = azOffset,
-                            onValueChange = { PointingConfig.setAzOffset(it) },
-                            valueRange = -30f..30f
-                        )
-                        Text("Высота: %.1f°".format(elOffset), color = Color.White)
-                        Slider(
-                            value = elOffset,
-                            onValueChange = { PointingConfig.setElOffset(it) },
-                            valueRange = -15f..15f
-                        )
+                        OffsetRow("Азимут:", azOffset) { PointingConfig.updateAzOffset(it) }
+                        OffsetRow("Высота:", elOffset) { PointingConfig.updateElOffset(it) }
                         Text("Масштаб поля зрения: %.2f".format(fovScale), color = Color.White)
                         Slider(
                             value = fovScale,
-                            onValueChange = { PointingConfig.setFovScale(it) },
+                            onValueChange = { PointingConfig.updateFovScale(it) },
                             valueRange = 0.7f..1.3f
                         )
+                        Text(
+                            "Поле зрения: %.1f° × %.1f° (%s)".format(fov.longDeg, fov.shortDeg, fov.source),
+                            color = Color.White
+                        )
+                        Text("Гироскоп: " + if (hasGyro) "есть" else "нет", color = Color.White)
                         TextButton(onClick = { PointingConfig.resetCalibration() }) { Text("Сбросить") }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OffsetRow(label: String, value: Float, onChange: (Float) -> Unit) {
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("$label %.1f°".format(value), color = Color.White, modifier = Modifier.weight(1f))
+        for (d in listOf(-1f, -0.1f, 0.1f, 1f)) {
+            TextButton(onClick = { onChange(round((value + d) * 10f) / 10f) }) {
+                Text(if (d > 0f) "+$d" else "$d")
             }
         }
     }
@@ -344,6 +476,24 @@ private fun ArReadout(rotation: RotationHolder, decl: Float, target: OrbitalPos?
     }
 }
 
+// Preview with stabilization switched off and the focus fixed at infinity, so that the image
+// does not drift relative to the sensors and the field of view stays constant
+private fun buildFixedPreview(): Preview {
+    val builder = Preview.Builder()
+    Camera2Interop.Extender(builder)
+        .setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
+        .setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, 0f)
+        .setCaptureRequestOption(
+            CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+            CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF
+        )
+        .setCaptureRequestOption(
+            CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+            CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+        )
+    return builder.build()
+}
+
 @Composable
 private fun ArCameraPreview(modifier: Modifier) {
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -358,7 +508,7 @@ private fun ArCameraPreview(modifier: Modifier) {
             providerFuture.addListener({
                 try {
                     val provider = providerFuture.get()
-                    val preview = Preview.Builder().build()
+                    val preview = buildFixedPreview()
                     preview.setSurfaceProvider(previewView.surfaceProvider)
                     provider.unbindAll()
                     provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview)
@@ -399,26 +549,18 @@ private fun DrawScope.drawDot(
     }
 }
 
-// Sun (with rays) or Moon marker
-private fun DrawScope.drawBody(
-    center: Offset, color: Color, label: String, rays: Boolean, textMeasurer: TextMeasurer
+// Sun or Moon: ring of the real angular size with a small cross in the centre
+private fun DrawScope.drawBodyRing(
+    center: Offset, radius: Float, color: Color, label: String, textMeasurer: TextMeasurer
 ) {
-    val r = 11.dp.toPx()
-    if (rays) {
-        for (i in 0 until 8) {
-            val a = i * Math.PI / 4.0
-            val dx = cos(a).toFloat()
-            val dy = sin(a).toFloat()
-            val from = Offset(center.x + dx * (r + 4.dp.toPx()), center.y + dy * (r + 4.dp.toPx()))
-            val to = Offset(center.x + dx * (r + 12.dp.toPx()), center.y + dy * (r + 12.dp.toPx()))
-            drawLine(color, from, to, 2.dp.toPx())
-        }
-    }
-    drawCircle(color, r, center)
+    drawCircle(color, radius, center, style = Stroke(2.dp.toPx()))
+    val c = 5.dp.toPx()
+    drawLine(color, Offset(center.x - c, center.y), Offset(center.x + c, center.y), 1.5.dp.toPx())
+    drawLine(color, Offset(center.x, center.y - c), Offset(center.x, center.y + c), 1.5.dp.toPx())
     drawText(
         textMeasurer,
         label,
-        topLeft = Offset(center.x + r + 16.dp.toPx(), center.y - 9.dp.toPx()),
+        topLeft = Offset(center.x + radius + 6.dp.toPx(), center.y - 9.dp.toPx()),
         style = TextStyle(color = Color.White, fontSize = 13.sp)
     )
 }
