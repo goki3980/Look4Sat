@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -55,6 +56,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -101,6 +103,7 @@ private val ArCrossColor = Color(0xFFFFFFFF)
 private val ArSunColor = Color(0xFFFFEB3B)
 private val ArMoonColor = Color(0xFFCFD8DC)
 private val ArPanelColor = Color(0x99000000)
+private val ArRulerColor = Color(0xCCFFFFFF)
 
 // Vector in camera frame: x = right, y = up, z = forward (into the scene)
 private data class ArVec(val x: Float, val y: Float, val z: Float)
@@ -251,6 +254,8 @@ internal fun ArOverlay(uiState: RadarState, onClose: () -> Unit) {
     val latestState by rememberUpdatedState(uiState)
 
     val decl = uiState.magDeclination
+    val topInset = WindowInsets.systemBars.asPaddingValues().calculateTopPadding()
+    val showRulers = PointingConfig.showRulers
     val azOffset = PointingConfig.azOffset
     val elOffset = PointingConfig.elOffset
     val fovScale = PointingConfig.fovScale
@@ -277,7 +282,11 @@ internal fun ArOverlay(uiState: RadarState, onClose: () -> Unit) {
                 }
             }
     ) {
-        if (hasPermission) ArCameraPreview(Modifier.fillMaxSize())
+        if (hasPermission) {
+            key(PointingConfig.focusInfinity) {
+                ArCameraPreview(Modifier.fillMaxSize(), PointingConfig.focusInfinity)
+            }
+        }
 
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
@@ -296,6 +305,53 @@ internal fun ArOverlay(uiState: RadarState, onClose: () -> Unit) {
 
             fun screenOf(c: ArVec): Offset? =
                 if (c.z > 0.05f) Offset(cx + c.x / c.z * focal, cy - c.y / c.z * focal) else null
+
+            // Angular rulers: azimuth along the top, elevation along the left edge
+            if (showRulers) {
+                val center = axisPointing(rot, 0)
+                val centerAz = normalizeDeg(center.azimuth + decl + azOffset).toDouble()
+                val centerEl = (center.elevation + elOffset).toDouble()
+                val topY = topInset.toPx() + 72.dp.toPx()
+                drawLine(ArRulerColor, Offset(0f, topY), Offset(w, topY), 1.dp.toPx())
+                val startAz = (centerAz.toInt() / 5) * 5 - 70
+                for (k in 0..28) {
+                    val az = startAz + 5 * k
+                    val s = screenOf(camOf(az.toDouble(), centerEl)) ?: continue
+                    if (s.x < 0f || s.x > w) continue
+                    val azN = ((az % 360) + 360) % 360
+                    val major = azN % 10 == 0
+                    drawLine(
+                        ArRulerColor, Offset(s.x, topY), Offset(s.x, topY + if (major) 14.dp.toPx() else 7.dp.toPx()),
+                        1.dp.toPx()
+                    )
+                    if (major) {
+                        val label = when (azN) {
+                            0 -> "С"
+                            90 -> "В"
+                            180 -> "Ю"
+                            270 -> "З"
+                            else -> azN.toString()
+                        }
+                        drawText(
+                            textMeasurer, label, topLeft = Offset(s.x - 10.dp.toPx(), topY + 15.dp.toPx()),
+                            style = TextStyle(color = Color.White, fontSize = 11.sp)
+                        )
+                    }
+                }
+                drawLine(ArRulerColor, Offset(0f, 0f), Offset(0f, h), 1.dp.toPx())
+                for (e in -10..90 step 5) {
+                    val s = screenOf(camOf(centerAz, e.toDouble())) ?: continue
+                    if (s.y < 0f || s.y > h) continue
+                    val major = e % 10 == 0
+                    drawLine(ArRulerColor, Offset(0f, s.y), Offset(if (major) 14.dp.toPx() else 7.dp.toPx(), s.y), 1.dp.toPx())
+                    if (major) {
+                        drawText(
+                            textMeasurer, "$e°", topLeft = Offset(17.dp.toPx(), s.y - 8.dp.toPx()),
+                            style = TextStyle(color = Color.White, fontSize = 11.sp)
+                        )
+                    }
+                }
+            }
 
             // Sun and Moon drawn with their real angular size (about 0.5 degree) so that the ring
             // can be compared with the real disc in the camera image
@@ -346,6 +402,14 @@ internal fun ArOverlay(uiState: RadarState, onClose: () -> Unit) {
                 val onScreen = s != null && s.x in 0f..w && s.y in 0f..h
                 if (!onScreen) drawGuideArrow(cx, cy, Offset(c.x, -c.y), min(w, h) * 0.3f)
             }
+
+            // Small yellow arrow towards the Sun
+            sunNow?.let { sun ->
+                if (sun.elevation > -1.0) {
+                    val c = camOf(sun.azimuth, sun.elevation)
+                    drawGuideArrow(cx, cy, Offset(c.x, -c.y), min(w, h) * 0.2f, ArSunColor, 9f)
+                }
+            }
         }
 
         Column(
@@ -360,7 +424,6 @@ internal fun ArOverlay(uiState: RadarState, onClose: () -> Unit) {
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Button(onClick = onClose) { Text("X") }
-                Box(modifier = Modifier.background(ArPanelColor)) { AxisButton() }
                 Text(
                     text = (if (uiState.isTimeAos) "AOS " else "LOS ") + uiState.currentTime,
                     color = Color.White,
@@ -421,6 +484,14 @@ internal fun ArOverlay(uiState: RadarState, onClose: () -> Unit) {
                             color = Color.White
                         )
                         Text("Гироскоп: " + if (hasGyro) "есть" else "нет", color = Color.White)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            TextButton(onClick = { PointingConfig.updateFocusInfinity(!PointingConfig.focusInfinity) }) {
+                                Text("Фокус: " + if (PointingConfig.focusInfinity) "∞" else "авто")
+                            }
+                            TextButton(onClick = { PointingConfig.updateShowRulers(!PointingConfig.showRulers) }) {
+                                Text("Линейки: " + if (PointingConfig.showRulers) "вкл" else "выкл")
+                            }
+                        }
                         TextButton(onClick = { PointingConfig.resetCalibration() }) { Text("Сбросить") }
                     }
                 }
@@ -462,27 +533,23 @@ private fun ArReadout(rotation: RotationHolder, decl: Float, target: OrbitalPos?
     val camAz = normalizeDeg(camera.azimuth + decl + azOffset)
     val camEl = camera.elevation + elOffset
     ArInfoText("Камера: Az %.0f°  El %.0f°".format(camAz, camEl))
-    val axis = PointingConfig.axisIndex
-    val antenna = axisPointing(rot, axis)
-    val acAz = normalizeDeg(antenna.azimuth + decl + azOffset)
-    val acEl = antenna.elevation + elOffset
-    if (axis != 0) {
-        ArInfoText("АС (${AXIS_LABELS[axis]}): Az %.0f°  El %.0f°".format(acAz, acEl))
-    }
     if (target != null) {
-        val dAz = ((target.azDeg() - acAz + 540.0) % 360.0) - 180.0
-        val dEl = target.elDeg() - acEl
-        ArInfoText("АС → %s: ΔAz %+.0f°  ΔEl %+.0f°".format(targetLabel, dAz, dEl))
+        val dAz = ((target.azDeg() - camAz + 540.0) % 360.0) - 180.0
+        val dEl = target.elDeg() - camEl
+        ArInfoText("Прицел → %s: ΔAz %+.0f°  ΔEl %+.0f°".format(targetLabel, dAz, dEl))
     }
 }
 
-// Preview with stabilization switched off and the focus fixed at infinity, so that the image
-// does not drift relative to the sensors and the field of view stays constant
-private fun buildFixedPreview(): Preview {
+// Preview with stabilization switched off so that the image does not drift relative to the sensors;
+// the focus is automatic by default and can be fixed at infinity (constant field of view)
+private fun buildFixedPreview(focusInfinity: Boolean): Preview {
     val builder = Preview.Builder()
-    Camera2Interop.Extender(builder)
-        .setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
-        .setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, 0f)
+    val extender = Camera2Interop.Extender(builder)
+    if (focusInfinity) {
+        extender.setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
+        extender.setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, 0f)
+    }
+    extender
         .setCaptureRequestOption(
             CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
             CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF
@@ -495,7 +562,7 @@ private fun buildFixedPreview(): Preview {
 }
 
 @Composable
-private fun ArCameraPreview(modifier: Modifier) {
+private fun ArCameraPreview(modifier: Modifier, focusInfinity: Boolean) {
     val lifecycleOwner = LocalLifecycleOwner.current
     AndroidView(
         modifier = modifier,
@@ -508,7 +575,7 @@ private fun ArCameraPreview(modifier: Modifier) {
             providerFuture.addListener({
                 try {
                     val provider = providerFuture.get()
-                    val preview = buildFixedPreview()
+                    val preview = buildFixedPreview(focusInfinity)
                     preview.setSurfaceProvider(previewView.surfaceProvider)
                     provider.unbindAll()
                     provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview)
@@ -565,11 +632,13 @@ private fun DrawScope.drawBodyRing(
     )
 }
 
-private fun DrawScope.drawGuideArrow(cx: Float, cy: Float, dir: Offset, radius: Float) {
+private fun DrawScope.drawGuideArrow(
+    cx: Float, cy: Float, dir: Offset, radius: Float, color: Color = ArSatColor, sizeDp: Float = 18f
+) {
     val len = sqrt(dir.x * dir.x + dir.y * dir.y)
     val ux = if (len < 1e-4f) 1f else dir.x / len
     val uy = if (len < 1e-4f) 0f else dir.y / len
-    val s = 18.dp.toPx()
+    val s = sizeDp.dp.toPx()
     val tip = Offset(cx + ux * radius, cy + uy * radius)
     val base = Offset(tip.x - ux * s * 1.6f, tip.y - uy * s * 1.6f)
     val left = Offset(base.x - uy * s, base.y + ux * s)
@@ -580,5 +649,5 @@ private fun DrawScope.drawGuideArrow(cx: Float, cy: Float, dir: Offset, radius: 
         lineTo(right.x, right.y)
         close()
     }
-    drawPath(path, ArSatColor)
+    drawPath(path, color)
 }
