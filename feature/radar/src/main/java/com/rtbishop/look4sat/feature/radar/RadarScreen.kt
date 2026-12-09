@@ -79,7 +79,13 @@ import com.rtbishop.look4sat.core.presentation.isVerticalLayout
 import com.rtbishop.look4sat.core.presentation.layoutPadding
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.Button
+import androidx.compose.ui.text.font.FontWeight
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -178,20 +184,52 @@ private fun RadarScreen(
                 IconCard(action = navigateUp, resId = R.drawable.ic_back)
                 TimerRow(timeString = uiState.currentTime, isTimeAos = uiState.isTimeAos)
                 IconCard(action = addToCalendar, resId = R.drawable.ic_calendar)
-                TextButton(onClick = openAr) { Text("AR") }
+                ThreeDButton(openAr)
             }
             TopBar { NextPassRow(pass = upcomingPass, timeNow = timeNow) }
+            uiState.currentPass?.let { if (!it.isDeepSpace) AosLosRow(it.aosTime, it.losTime) }
         } else {
             TopBar {
                 IconCard(action = navigateUp, resId = R.drawable.ic_back)
                 TimerRow(timeString = uiState.currentTime, isTimeAos = uiState.isTimeAos)
                 NextPassRow(pass = upcomingPass, timeNow = timeNow, modifier = Modifier.weight(1f))
                 IconCard(action = addToCalendar, resId = R.drawable.ic_calendar)
-                TextButton(onClick = openAr) { Text("AR") }
+                ThreeDButton(openAr)
             }
+        }
+        if (!isVertical) {
+            uiState.currentPass?.let { if (!it.isDeepSpace) AosLosRow(it.aosTime, it.losTime) }
         }
         RadarCard(uiState, Modifier.weight(1f))
     }
+}
+
+// Big, easy to hit button that opens the 3D (augmented reality) view
+@Composable
+private fun ThreeDButton(onClick: () -> Unit) {
+    Button(onClick = onClick, contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)) {
+        Text("3D", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+// Start and end of the radio visibility zone (AOS - LOS) of the selected pass
+@Composable
+private fun AosLosRow(aosTime: Long, losTime: Long) {
+    val today = remember { Calendar.getInstance() }
+    fun format(time: Long): String {
+        val date = Calendar.getInstance().apply { timeInMillis = time }
+        val sameDay = date.get(Calendar.YEAR) == today.get(Calendar.YEAR) &&
+            date.get(Calendar.DAY_OF_YEAR) == today.get(Calendar.DAY_OF_YEAR)
+        val pattern = if (sameDay) "HH:mm:ss" else "dd.MM HH:mm:ss"
+        return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(time))
+    }
+    val minutes = (losTime - aosTime) / 60_000L
+    val seconds = ((losTime - aosTime) / 1000L) % 60L
+    Text(
+        text = "ЗРВ: ${format(aosTime)} – ${format(losTime)}  (${minutes} мин ${seconds} с)",
+        fontSize = 14.sp,
+        modifier = Modifier.padding(horizontal = 8.dp)
+    )
 }
 
 @Composable
@@ -230,7 +268,7 @@ private fun RadarCard(uiState: RadarState, modifier: Modifier = Modifier) {
             if (matrix == null) {
                 null
             } else {
-                val pointing = axisPointing(matrix, PointingConfig.axisIndex)
+                val pointing = axisPointing(matrix, CLASSIC_AXIS)
                 // Keep the last azimuth while the axis points almost straight up or down
                 if (pointing.horizontal > 0.05f) lastAzimuth[0] = pointing.azimuth
                 val azimuth = normalizeDeg(lastAzimuth[0] + declination.value + PointingConfig.azOffset)
@@ -296,7 +334,6 @@ private fun RadarCard(uiState: RadarState, modifier: Modifier = Modifier) {
                     aimAzimElev = aim,
                 )
                 PositionOverlay(position)
-                AxisButton(Modifier.align(Alignment.TopCenter))
                 aim?.let { AimReadout(it, position, Modifier.align(Alignment.BottomCenter)) }
                 if (zoom > 1.02f) {
                     Text(
