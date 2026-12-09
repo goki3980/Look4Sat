@@ -43,6 +43,9 @@ import kotlin.math.sqrt
 
 const val AXIS_COUNT = 5
 
+// The classic (original Look4Sat) radar axis: the top edge of the phone
+const val CLASSIC_AXIS = 1
+
 // Axis choices: 0 = perpendicular to the phone plane (out of the back, the camera direction),
 // 1..4 = axis lying in the phone plane: top edge, then rotated by 90, 180 and 270 degrees
 val AXIS_LABELS = listOf("⊥ плоскости", "в плоскости 0°", "в плоскости 90°", "в плоскости 180°", "в плоскости 270°")
@@ -71,6 +74,10 @@ object PointingConfig {
         private set
     var fovScale by mutableFloatStateOf(1f)
         private set
+    var focusInfinity by mutableStateOf(false)
+        private set
+    var showRulers by mutableStateOf(true)
+        private set
 
     fun init(context: Context) {
         if (prefs != null) return
@@ -80,6 +87,8 @@ object PointingConfig {
         azOffset = p.getFloat("azOffset", 0f)
         elOffset = p.getFloat("elOffset", 0f)
         fovScale = p.getFloat("fovScale", 1f)
+        focusInfinity = p.getBoolean("focusInfinity", false)
+        showRulers = p.getBoolean("showRulers", true)
     }
 
     fun setAxis(index: Int) {
@@ -100,6 +109,16 @@ object PointingConfig {
     fun updateFovScale(value: Float) {
         fovScale = value
         prefs?.edit()?.putFloat("fovScale", value)?.apply()
+    }
+
+    fun updateFocusInfinity(value: Boolean) {
+        focusInfinity = value
+        prefs?.edit()?.putBoolean("focusInfinity", value)?.apply()
+    }
+
+    fun updateShowRulers(value: Boolean) {
+        showRulers = value
+        prefs?.edit()?.putBoolean("showRulers", value)?.apply()
     }
 
     fun resetCalibration() {
