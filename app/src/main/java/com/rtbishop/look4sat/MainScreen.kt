@@ -150,7 +150,7 @@ private fun MainScreen(navigateToRadar: () -> Unit = {}) {
     val fadeTransition = fadeIn(animationSpec = tween(300)) togetherWith
         fadeOut(animationSpec = tween(300))
     val navItems =
-        listOf(Screen.Satellites, Screen.Passes, Screen.Status, Screen.Map, Screen.Settings)
+        listOf(Screen.Satellites, Screen.Passes, Screen.Map, Screen.Settings)
 
     NavigationSuiteScaffold(
         navigationSuiteItems = {
