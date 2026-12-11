@@ -51,7 +51,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -329,6 +332,15 @@ private fun PassItem(
         SimpleDateFormat("HH:mm:ss", displayLocale()).also { it.timeZone = timeZone }
     }
     val aosLosFormat = stringResource(id = R.string.pass_aosLos)
+    val satIdStr = stringResource(R.string.pass_satId, pass.catNum)
+    val idColor = MaterialTheme.colorScheme.primary
+    val nameColor = MaterialTheme.colorScheme.onSurface
+    val titleText = remember(satIdStr, pass.name, idColor, nameColor) {
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = idColor)) { append("$satIdStr - ") }
+            withStyle(SpanStyle(color = nameColor, fontWeight = FontWeight.Medium)) { append(pass.name) }
+        }
+    }
     val aosTimeStr = remember(pass.aosTime, isUtc) { sdfTime.format(Date(pass.aosTime)) }
     val losTimeStr = remember(pass.losTime, isUtc) { sdfTime.format(Date(pass.losTime)) }
     // Age of the orbital elements (TLE): green up to 3 days, yellow up to 7 days, red older
@@ -368,30 +380,26 @@ private fun PassItem(
 //                .drawBehind { drawRect(progressTint, size = Size(size.width * progressFraction, size.height)) }
                 .padding(horizontal = horizontalPadding, vertical = 6.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "${stringResource(R.string.pass_satId, pass.catNum)} - ",
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = pass.name,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 6.dp)
-                        .infiniteMarquee(),
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+            // Row 1: the whole row belongs to the satellite name (up to two lines, no scrolling)
+            Text(
+                text = titleText,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
+            )
+            // Row 2: countdown timer on the left, age of the orbital elements on the right
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                PassTimerChip(pass = pass, timeNow = timeNow)
+                Spacer(modifier = Modifier.weight(1f))
                 Text(
                     text = tleAgeStr,
-                    fontSize = 12.sp,
+                    fontSize = 15.sp,
                     color = tleColor,
-                    maxLines = 1,
-                    modifier = Modifier.padding(end = 6.dp)
+                    maxLines = 1
                 )
-                PassTimerChip(pass = pass, timeNow = timeNow)
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
