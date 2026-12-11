@@ -45,6 +45,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -328,6 +331,20 @@ private fun PassItem(
     val aosLosFormat = stringResource(id = R.string.pass_aosLos)
     val aosTimeStr = remember(pass.aosTime, isUtc) { sdfTime.format(Date(pass.aosTime)) }
     val losTimeStr = remember(pass.losTime, isUtc) { sdfTime.format(Date(pass.losTime)) }
+    // Age of the orbital elements (TLE): green up to 3 days, yellow up to 7 days, red older
+    val tleAgeDays = remember(pass.catNum, pass.aosTime) {
+        (OrbitalData.timeToDaynum(timeNow.value) - pass.orbitalObject.data.epochDaynum).coerceAtLeast(0.0)
+    }
+    val tleColor = when {
+        tleAgeDays < 3.0 -> Color(0xFF4CAF50)
+        tleAgeDays < 7.0 -> Color(0xFFFFC107)
+        else -> Color(0xFFF44336)
+    }
+    val tleAgeStr = if (tleAgeDays < 1.0) {
+        "TLE ${(tleAgeDays * 24).toInt()} ч"
+    } else {
+        String.format(displayLocale(), "TLE %.1f сут", tleAgeDays)
+    }
     val aosLosStr = remember(pass.aosAzimuth, pass.losAzimuth, aosLosFormat) {
         String.format(displayLocale(), aosLosFormat, pass.aosAzimuth.toInt() % 360, pass.losAzimuth.toInt() % 360)
     }
@@ -346,6 +363,7 @@ private fun PassItem(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(color = MaterialTheme.colorScheme.surface)
+                .drawBehind { drawRect(tleColor, size = Size(4.dp.toPx(), size.height)) }
 //                do not delete
 //                .drawBehind { drawRect(progressTint, size = Size(size.width * progressFraction, size.height)) }
                 .padding(horizontal = horizontalPadding, vertical = 6.dp)
@@ -365,6 +383,13 @@ private fun PassItem(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = tleAgeStr,
+                    fontSize = 12.sp,
+                    color = tleColor,
+                    maxLines = 1,
+                    modifier = Modifier.padding(end = 6.dp)
                 )
                 PassTimerChip(pass = pass, timeNow = timeNow)
             }
