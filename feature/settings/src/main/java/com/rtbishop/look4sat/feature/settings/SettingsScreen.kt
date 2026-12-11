@@ -186,74 +186,14 @@ private fun SettingsScreen(uiState: SettingsState, onAction: (SettingsAction) ->
         WhatsNewDialog(onDismiss = { dialogs.whatsNew = false })
     }
 
-    // URLs for top bar
-    val uriHandler = LocalUriHandler.current
-//    val appUrl = stringResource(R.string.prefs_app_url)
-    val donateUrl = stringResource(R.string.prefs_donate_url)
-    val fdroidTitle = stringResource(R.string.prefs_fdroid_title)
-    val fdroidUrl = stringResource(R.string.prefs_fdroid_url)
-    val gitHubTitle = stringResource(R.string.prefs_github_title)
-    val gitHubUrl = stringResource(R.string.prefs_github_url)
-    val licenseUrl = stringResource(R.string.prefs_license_url)
-    val privacyUrl = stringResource(R.string.prefs_privacy_url)
-    val safeOpenUri: (String) -> Unit = { url ->
-        try { uriHandler.openUri(url) } catch (_: Exception) {}
-    }
-
     ScreenColumn(
-        topBar = { isVerticalLayout ->
-            if (isVerticalLayout) {
-                TopBar {
-                    TopCard(
-                        onClick = { dialogs.whatsNew = true },
-                        version = uiState.appVersionName,
-                        modifier = Modifier.weight(1f)
-                    )
-                    PrimaryIconCard(onClick = { safeOpenUri(donateUrl) }, resId = R.drawable.ic_pound)
-                }
-                TopBar {
-                    Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        BotCard(
-                            onClick = { safeOpenUri(fdroidUrl) },
-                            resId = R.drawable.ic_fdroid,
-                            text = fdroidTitle,
-                            modifier = Modifier.weight(1f)
-                        )
-                        BotCard(
-                            onClick = { safeOpenUri(gitHubUrl) },
-                            resId = R.drawable.ic_github,
-                            text = gitHubTitle,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    IconCard(action = { safeOpenUri(licenseUrl) }, resId = R.drawable.ic_license)
-                    IconCard(action = { safeOpenUri(privacyUrl) }, resId = R.drawable.ic_policy)
-                }
-            } else {
-                TopBar {
-                    PrimaryIconCard(onClick = { safeOpenUri(donateUrl) }, resId = R.drawable.ic_pound)
-                    TopCard(
-                        onClick = { dialogs.whatsNew = true },
-                        version = uiState.appVersionName,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        BotCard(
-                            onClick = { safeOpenUri(fdroidUrl) },
-                            resId = R.drawable.ic_fdroid,
-                            text = fdroidTitle,
-                            modifier = Modifier.weight(1f)
-                        )
-                        BotCard(
-                            onClick = { safeOpenUri(gitHubUrl) },
-                            resId = R.drawable.ic_github,
-                            text = gitHubTitle,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    IconCard(action = { safeOpenUri(licenseUrl) }, resId = R.drawable.ic_license)
-                    IconCard(action = { safeOpenUri(privacyUrl) }, resId = R.drawable.ic_policy)
-                }
+        topBar = { _ ->
+            TopBar {
+                TopCard(
+                    onClick = { dialogs.whatsNew = true },
+                    version = uiState.appVersionName,
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     ) { _ ->
@@ -290,20 +230,7 @@ private fun SettingsScreen(uiState: SettingsState, onAction: (SettingsAction) ->
                 )
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
-                if (isVerticalLayout) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OtherCard(uiState.otherSettings, onAction)
-                        CardCredits()
-                    }
-                } else {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)
-                    ) {
-                        OtherCard(uiState.otherSettings, onAction, modifier = Modifier.weight(1f).fillMaxHeight())
-                        CardCredits(modifier = Modifier.weight(1f).fillMaxHeight())
-                    }
-                }
+                OtherCard(uiState.otherSettings, onAction)
             }
         }
     }
