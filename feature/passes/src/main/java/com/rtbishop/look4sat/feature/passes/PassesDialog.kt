@@ -66,6 +66,7 @@ import com.rtbishop.look4sat.core.domain.source.Sources
 import kotlin.math.roundToInt
 
 private val hourSteps = listOf(1, 2, 4, 8, 12, 24, 48, 72, 96, 120, 144, 168, 192, 216, 240)
+private val hoursBackSteps = listOf(0, 1, 2, 3, 6, 12, 24, 48, 72)
 private const val dayMinutes = 24 * 60
 private const val minuteStep = 15
 private const val endOfDayMinute = dayMinutes - 1
@@ -79,7 +80,8 @@ data class PassFilterParams(
     val aosStartMinute: Int,
     val aosEndMinute: Int,
     val invertAosTimeWindow: Boolean,
-    val showDeepSpace: Boolean
+    val showDeepSpace: Boolean,
+    val hoursBack: Int
 )
 
 @Preview
@@ -95,6 +97,7 @@ private fun PassesDialogPreview() {
             aosEndMinute = 23 * 60 + 59,
             invertAosTimeWindow = false,
             showDeepSpace = true,
+            hoursBack = 3,
             cancel = {},
             accept = {}
         )
@@ -111,10 +114,12 @@ internal fun PassesFilterDialog(
     aosEndMinute: Int,
     invertAosTimeWindow: Boolean,
     showDeepSpace: Boolean,
+    hoursBack: Int,
     cancel: () -> Unit,
     accept: (PassFilterParams) -> Unit
 ) {
     val hoursIndex = remember { mutableIntStateOf(hourSteps.indexOfFirst { it >= hours }.coerceAtLeast(0)) }
+    val hoursBackIndex = remember { mutableIntStateOf(hoursBackSteps.indexOfFirst { it >= hoursBack }.coerceAtLeast(0)) }
     val elevationValueNew = remember { mutableDoubleStateOf(elevation) }
     val highlightBounds = 0f..90f
     var highlightRange by remember(lowElevation, highElevation) {
@@ -135,7 +140,8 @@ internal fun PassesFilterDialog(
                 aosStartMinute = slotToMinute(aosRangeValue.start),
                 aosEndMinute = slotToMinute(aosRangeValue.endInclusive),
                 invertAosTimeWindow = invertedAosRange,
-                showDeepSpace = deepSpaceEnabled
+                showDeepSpace = deepSpaceEnabled,
+                hoursBack = hoursBackSteps[hoursBackIndex.intValue]
             )
         )
         cancel()
@@ -157,6 +163,14 @@ internal fun PassesFilterDialog(
             valueRange = 0f..(hourSteps.size - 1).toFloat(),
             steps = hourSteps.size - 2
         ) { hoursIndex.intValue = it.toInt().coerceIn(0, hourSteps.size - 1) }
+        SliderRow(
+            title = "Прошедшие пролёты (часов назад)",
+            value = hoursBackIndex.intValue.toDouble(),
+            displayValue = if (hoursBackSteps[hoursBackIndex.intValue] == 0) "нет" else formatHoursLabel(hoursBackSteps[hoursBackIndex.intValue]),
+            valueResId = R.drawable.ic_clock,
+            valueRange = 0f..(hoursBackSteps.size - 1).toFloat(),
+            steps = hoursBackSteps.size - 2
+        ) { hoursBackIndex.intValue = it.toInt().coerceIn(0, hoursBackSteps.size - 1) }
         ToggleRow(
             title = stringResource(R.string.pass_filter_deep_space),
             checked = deepSpaceEnabled,
