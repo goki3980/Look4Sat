@@ -78,6 +78,8 @@ object PointingConfig {
         private set
     var showRulers by mutableStateOf(true)
         private set
+    var showMiniMap by mutableStateOf(true)
+        private set
 
     fun init(context: Context) {
         if (prefs != null) return
@@ -89,6 +91,7 @@ object PointingConfig {
         fovScale = p.getFloat("fovScale", 1f)
         focusInfinity = p.getBoolean("focusInfinity", false)
         showRulers = p.getBoolean("showRulers", true)
+        showMiniMap = p.getBoolean("showMiniMap", true)
     }
 
     fun setAxis(index: Int) {
@@ -119,6 +122,11 @@ object PointingConfig {
     fun updateShowRulers(value: Boolean) {
         showRulers = value
         prefs?.edit()?.putBoolean("showRulers", value)?.apply()
+    }
+
+    fun updateShowMiniMap(value: Boolean) {
+        showMiniMap = value
+        prefs?.edit()?.putBoolean("showMiniMap", value)?.apply()
     }
 
     fun resetCalibration() {
