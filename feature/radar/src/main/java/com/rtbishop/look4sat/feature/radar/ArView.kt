@@ -47,6 +47,8 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Button
@@ -55,6 +57,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -252,6 +255,18 @@ internal fun ArOverlay(uiState: RadarState, onClose: () -> Unit) {
     var alignMessage by remember { mutableStateOf("") }
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
     val latestState by rememberUpdatedState(uiState)
+    // Where the camera axis points (north fixed mini radar); updated in 0.5 degree steps
+    val declState = rememberUpdatedState(uiState.magDeclination)
+    val miniAim by remember {
+        derivedStateOf {
+            rotation.matrix?.let { m ->
+                val p = axisPointing(m, 0)
+                val az = normalizeDeg(p.azimuth + declState.value + PointingConfig.azOffset)
+                val el = p.elevation + PointingConfig.elOffset
+                Pair(round(az * 2f) / 2f, round(el * 2f) / 2f)
+            }
+        }
+    }
 
     val decl = uiState.magDeclination
     val topInset = WindowInsets.systemBars.asPaddingValues().calculateTopPadding()
@@ -412,6 +427,34 @@ internal fun ArOverlay(uiState: RadarState, onClose: () -> Unit) {
             }
         }
 
+        // Mini radar of the upper hemisphere: north is fixed at the top, the line shows the azimuth
+        // of the camera axis and the cross on it shows the elevation
+        val miniPos = uiState.orbitalPos
+        if (PointingConfig.showMiniMap && miniPos != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .windowInsetsPadding(WindowInsets.systemBars)
+                    .padding(top = 118.dp, end = 8.dp)
+                    .size(132.dp)
+                    .background(ArPanelColor, CircleShape)
+            ) {
+                RadarViewCompose(
+                    item = miniPos,
+                    items = uiState.satTrack,
+                    azimElev = 0f to 0f,
+                    shouldShowSweep = false,
+                    shouldUseCompass = false,
+                    shouldFlipRadar = false,
+                    modifier = Modifier.size(132.dp),
+                    sunPosition = uiState.sunPosition,
+                    moonPosition = uiState.moonPosition,
+                    aimAzimElev = miniAim,
+                    aimAsLine = true
+                )
+            }
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -490,6 +533,9 @@ internal fun ArOverlay(uiState: RadarState, onClose: () -> Unit) {
                             }
                             TextButton(onClick = { PointingConfig.updateShowRulers(!PointingConfig.showRulers) }) {
                                 Text("Линейки: " + if (PointingConfig.showRulers) "вкл" else "выкл")
+                            }
+                            TextButton(onClick = { PointingConfig.updateShowMiniMap(!PointingConfig.showMiniMap) }) {
+                                Text("Мини-радар: " + if (PointingConfig.showMiniMap) "вкл" else "выкл")
                             }
                         }
                         TextButton(onClick = { PointingConfig.resetCalibration() }) { Text("Сбросить") }
