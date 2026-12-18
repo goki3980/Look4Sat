@@ -134,22 +134,19 @@ class PassesViewModel(
                                 query
                             )
                             val sunTimes = computeSunTimes(filtered, isUtc)
-                            var live: List<OrbitalPass>? = null
+                            // Finished passes stay in the list (the UI paints them grey), so the list
+                            // is built once per change of its inputs and not when a pass ends
+                            _uiState.update {
+                                it.copy(
+                                    itemsList = filtered,
+                                    groupedPasses = groupPasses(filtered, isUtc),
+                                    sunTimes = sunTimes
+                                )
+                            }
                             while (this@launch.isActive) {
                                 val timeNow = System.currentTimeMillis()
                                 _timeNow.value = timeNow
                                 val current = filtered.filter { it.isDeepSpace || timeNow < it.losTime }
-                                // Only a pass dropping off the list warrants a regroup
-                                if (live == null || current.size != live.size) {
-                                    live = current
-                                    _uiState.update {
-                                        it.copy(
-                                            itemsList = current,
-                                            groupedPasses = groupPasses(current, isUtc),
-                                            sunTimes = sunTimes
-                                        )
-                                    }
-                                }
                                 val nextPass = resolveNextPass(current, timeNow)
                                 _uiState.update { it.copy(nextPass = nextPass) }
                                 delay(1000.milliseconds)
@@ -157,6 +154,11 @@ class PassesViewModel(
                         }
                 }
         }
+    }
+
+    // Fill the pass list including the finished passes (the repository starts from "now" by default)
+    init {
+        if (PassesHistory.hoursBack > 0) refreshPasses()
     }
 
     fun onAction(action: PassesAction) {
@@ -302,9 +304,25 @@ class PassesViewModel(
             )
         }
         val modes = settingsRepo.selectedSatModes.value
+        recalculate(hoursAhead, minElevation, aosStartMinute, aosEndMinute, invertAosTimeWindow, modes)
+    }
+
+    /**
+     * Calculates passes starting [PassesHistory.hoursBack] hours in the past, so that the list
+     * also shows the passes that have already finished.
+     */
+    private suspend fun recalculate(
+        hoursAhead: Int,
+        minElevation: Double,
+        aosStartMinute: Int,
+        aosEndMinute: Int,
+        invertAosTimeWindow: Boolean,
+        modes: List<String>
+    ) {
+        val back = PassesHistory.hoursBack
         satelliteRepo.calculatePasses(
-            time = System.currentTimeMillis(),
-            hoursAhead = hoursAhead,
+            time = System.currentTimeMillis() - back * 3_600_000L,
+            hoursAhead = hoursAhead + back,
             minElevation = minElevation,
             aosStartMinute = aosStartMinute,
             aosEndMinute = aosEndMinute,
@@ -316,27 +334,25 @@ class PassesViewModel(
     private fun setModesFilter(modes: List<String>) = viewModelScope.launch {
         settingsRepo.setSelectedSatModes(modes)
         _uiState.update { it.copy(modes = modes) }
-        satelliteRepo.calculatePasses(
-            time = System.currentTimeMillis(),
-            hoursAhead = _uiState.value.hours,
-            minElevation = _uiState.value.elevation,
-            aosStartMinute = _uiState.value.aosStartMinute,
-            aosEndMinute = _uiState.value.aosEndMinute,
-            invertAosTimeWindow = _uiState.value.invertAosTimeWindow,
-            modes = modes
+        recalculate(
+            _uiState.value.hours,
+            _uiState.value.elevation,
+            _uiState.value.aosStartMinute,
+            _uiState.value.aosEndMinute,
+            _uiState.value.invertAosTimeWindow,
+            modes
         )
     }
 
     private fun refreshPasses() = viewModelScope.launch {
         val settings = settingsRepo.passesSettings.value
-        satelliteRepo.calculatePasses(
-            time = System.currentTimeMillis(),
-            hoursAhead = settings.hoursAhead,
-            minElevation = settings.minElevation,
-            aosStartMinute = settings.aosStartMinute,
-            aosEndMinute = settings.aosEndMinute,
-            invertAosTimeWindow = settings.invertAosTimeWindow,
-            modes = settingsRepo.selectedSatModes.value
+        recalculate(
+            settings.hoursAhead,
+            settings.minElevation,
+            settings.aosStartMinute,
+            settings.aosEndMinute,
+            settings.invertAosTimeWindow,
+            settingsRepo.selectedSatModes.value
         )
     }
 
