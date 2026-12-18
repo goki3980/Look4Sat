@@ -79,6 +79,7 @@ fun RadarViewCompose(
     sunPosition: CelestialComputer.SunPosition? = null,
     moonPosition: CelestialComputer.MoonPosition? = null,
     aimAzimElev: Pair<Float, Float>? = null,
+    aimAsLine: Boolean = false,
 ) {
     val aimColor = MaterialTheme.colorScheme.error
     val primaryColor = MaterialTheme.colorScheme.primary
@@ -153,7 +154,11 @@ fun RadarViewCompose(
                     )
                 }
                 if (aimAzimElev != null) {
-                    drawAimTrue(aimAzimElev.first, aimAzimElev.second, radius, aimColor)
+                    if (aimAsLine) {
+                        drawAimLine(aimAzimElev.first, aimAzimElev.second, radius, aimColor)
+                    } else {
+                        drawAimTrue(aimAzimElev.first, aimAzimElev.second, radius, aimColor)
+                    }
                 } else if (shouldUseCompass) {
                     drawAim(azimElev.first, azimElev.second, radius, aimColor)
                 }
@@ -200,6 +205,18 @@ private fun DrawScope.drawAim(azim: Float, elev: Float, radius: Float, color: Co
     drawLine(color, Offset(pos.x - size, pos.y), Offset(pos.x + size, pos.y), STROKE_WIDTH)
     drawLine(color, Offset(pos.x, pos.y - size), Offset(pos.x, pos.y + size), STROKE_WIDTH)
     drawCircle(color, size / 2, pos, style = Stroke(STROKE_WIDTH))
+}
+
+// Mini radar style: a straight line along the azimuth and a cross at the elevation point of that line
+private fun DrawScope.drawAimLine(azimDeg: Float, elevDeg: Float, radius: Float, color: Color) {
+    val size = 24f
+    val azimRad = azimDeg.toDouble().toRadians()
+    val edge = sph2Cart(azimRad, 0.0, radius.toDouble())
+    drawLine(color, Offset.Zero, edge, STROKE_WIDTH)
+    val elevRad = elevDeg.toDouble().coerceAtLeast(0.0).toRadians()
+    val pos = sph2Cart(azimRad, elevRad, radius.toDouble())
+    drawLine(color, Offset(pos.x - size, pos.y), Offset(pos.x + size, pos.y), STROKE_WIDTH)
+    drawLine(color, Offset(pos.x, pos.y - size), Offset(pos.x, pos.y + size), STROKE_WIDTH)
 }
 
 // Antenna axis direction: azimuth and elevation in degrees (elevation below the horizon is clamped to 0)
