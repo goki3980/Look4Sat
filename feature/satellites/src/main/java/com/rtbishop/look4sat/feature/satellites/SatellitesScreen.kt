@@ -20,6 +20,7 @@ package com.rtbishop.look4sat.feature.satellites
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,15 +29,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -45,6 +53,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -177,7 +186,14 @@ private fun SatellitesScreen(
             val emptyMessage = stringResource(R.string.sat_empty_list_message)
             when {
                 uiState.isLoading -> CardLoadingIndicator()
-                uiState.itemsList.isEmpty() -> EmptyListCard(message = emptyMessage)
+                uiState.itemsList.isEmpty() -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = emptyMessage,
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(24.dp)
+                    )
+                }
                 else -> SatellitesCard(uiState.itemsList) { id, isTicked ->
                     onAction(SatellitesAction.SelectSingle(id, isTicked))
                 }
@@ -235,6 +251,13 @@ private fun Satellite(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(MaterialTheme.colorScheme.surface)
+                .then(
+                    if (item.isSelected) {
+                        Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                    } else {
+                        Modifier
+                    }
+                )
                 .padding(start = 14.dp, top = 8.dp, end = 12.dp, bottom = 8.dp)
         ) {
             Text(text = "$passSatId - ", color = MaterialTheme.colorScheme.primary)
@@ -269,52 +292,73 @@ private fun SatellitesPreview() {
 
 @Composable
 private fun SatellitesCard(items: List<SatItem>, onSelected: (Int, Boolean) -> Unit) {
-    val selectedItems = items.filter { it.isSelected }
-    val availableItems = items.filterNot { it.isSelected }
+    var onlySelected by rememberSaveable { mutableStateOf(false) }
+    // One list in a fixed (alphabetical) order: ticking a satellite only marks it and
+    // does not move it, so the list stays where it is
+    val sortedItems = remember(items) { items.sortedWith(compareBy({ it.name.lowercase() }, { it.catnum })) }
+    val selectedCount = remember(items) { items.count { it.isSelected } }
+    val shownItems = if (onlySelected) sortedItems.filter { it.isSelected } else sortedItems
 
     LazyVerticalGrid(columns = GridCells.Adaptive(320.dp)) {
         stickyHeader(key = "sat_summary_header") {
             SummaryHeader(
-                selectedText = stringResource(R.string.sat_group_selected_count, selectedItems.size),
-                availableText = stringResource(R.string.sat_group_available_count, availableItems.size)
+                selectedText = stringResource(R.string.sat_group_selected_count, selectedCount),
+                availableText = stringResource(R.string.sat_group_available_count, items.size - selectedCount),
+                onlySelected = onlySelected,
+                onToggleOnlySelected = { onlySelected = !onlySelected }
             )
         }
-
-        if (selectedItems.isNotEmpty()) {
-            items(items = selectedItems, key = { item -> item.catnum }) { entry ->
-                Satellite(entry, onSelected, Modifier.animateItem())
+        if (shownItems.isEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Text(
+                    text = "Нет отмеченных КА",
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.fillMaxWidth().padding(24.dp)
+                )
             }
         }
-
-        if (availableItems.isNotEmpty()) {
-            items(items = availableItems, key = { item -> item.catnum }) { entry ->
-                Satellite(entry, onSelected, Modifier.animateItem())
-            }
+        items(items = shownItems, key = { item -> item.catnum }) { entry ->
+            Satellite(entry, onSelected, Modifier.animateItem())
         }
     }
 }
 
 @Composable
-private fun SummaryHeader(selectedText: String, availableText: String) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+private fun SummaryHeader(
+    selectedText: String,
+    availableText: String,
+    onlySelected: Boolean,
+    onToggleOnlySelected: () -> Unit
+) {
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceContainerHighest)
             .padding(horizontal = 12.dp, vertical = 4.dp)
     ) {
-        Text(
-            text = selectedText,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Text(
-            text = availableText,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = selectedText,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = availableText,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        FilterChip(
+            selected = onlySelected,
+            onClick = onToggleOnlySelected,
+            label = { Text("Только отмеченные") }
         )
     }
 }
