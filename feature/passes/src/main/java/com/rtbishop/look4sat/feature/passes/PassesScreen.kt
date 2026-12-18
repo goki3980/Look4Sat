@@ -20,6 +20,7 @@ package com.rtbishop.look4sat.feature.passes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -41,7 +43,9 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,14 +87,19 @@ import com.rtbishop.look4sat.core.presentation.infiniteMarquee
 import com.rtbishop.look4sat.core.presentation.isVerticalLayout
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.TimeZone
+
+private val PassGray = Color(0xFF9E9E9E)
 
 @Composable
 fun PassesDestination(navigateToRadar: (Int, Long) -> Unit) {
     val context = LocalContext.current
     val container = (context.applicationContext as IContainerProvider).getMainContainer()
+    remember { PassesHistory.init(context) }
     val viewModel: PassesViewModel = viewModel(factory = PassesViewModel.factory(container))
     val uiState = viewModel.uiState.collectAsStateWithLifecycle().value
     PassesScreen(uiState, viewModel.timeNow, viewModel::onAction, navigateToRadar)
@@ -113,8 +122,10 @@ private fun PassesScreen(
             aosEndMinute = uiState.aosEndMinute,
             invertAosTimeWindow = uiState.invertAosTimeWindow,
             showDeepSpace = uiState.showDeepSpace,
+            hoursBack = PassesHistory.hoursBack,
             cancel = { onAction(PassesAction.TogglePassesDialog) },
             accept = { params ->
+                PassesHistory.updateHoursBack(params.hoursBack)
                 onAction(
                     PassesAction.FilterPasses(
                         hoursAhead = params.hours,
@@ -192,6 +203,24 @@ private fun PassesList(
 ) {
     val isVerticalLayout = isVerticalLayout()
     val refreshState = rememberPullToRefreshState()
+    val gridState = rememberLazyGridState()
+    // Finished passes stay in the list, so start the view at the first pass that is not finished yet
+    LaunchedEffect(groupedPasses) {
+        var index = 0
+        var target = -1
+        val now = timeNow.value
+        outer@ for ((_, dayPasses) in groupedPasses) {
+            index += 1
+            for (pass in dayPasses) {
+                if (!pass.isDeepSpace && now < pass.losTime) {
+                    target = index
+                    break@outer
+                }
+                index += 1
+            }
+        }
+        if (target > 0) gridState.scrollToItem(target)
+    }
     ElevatedCard(modifier = Modifier.fillMaxSize()) {
         PullToRefreshBox(
             isRefreshing = isRefreshing,
@@ -213,9 +242,20 @@ private fun PassesList(
                 } else {
                     stringResource(R.string.pass_empty_list_message)
                 }
-                EmptyListCard(message = emptyMessage)
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = emptyMessage,
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(24.dp)
+                    )
+                }
             } else {
-                LazyVerticalGrid(columns = GridCells.Adaptive(320.dp), modifier = Modifier.fillMaxSize()) {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(320.dp),
+                    state = gridState,
+                    modifier = Modifier.fillMaxSize()
+                ) {
                     for ((dateLabel, dayPasses) in groupedPasses) {
                         stickyHeader(key = "header_$dateLabel") {
                             val (rise, set) = sunTimes[dateLabel] ?: ("--:--" to "--:--")
@@ -325,6 +365,15 @@ private fun PassItem(
     isUtc: Boolean = false
 ) {
     val horizontalPadding = if (isVerticalLayout) 6.dp else 12.dp
+    // A pass that is over is painted grey; the flag flips only once, when the pass ends
+    val finished by produceState(
+        initialValue = !pass.isDeepSpace && timeNow.value >= pass.losTime,
+        pass.catNum,
+        pass.losTime
+    ) {
+        timeNow.map { !pass.isDeepSpace && it >= pass.losTime }.distinctUntilChanged().collect { value = it }
+    }
+    val bodyColor = if (finished) PassGray else MaterialTheme.colorScheme.onSurface
     val timeZone = remember(isUtc) {
         if (isUtc) TimeZone.getTimeZone("UTC") else TimeZone.getDefault()
     }
@@ -333,8 +382,8 @@ private fun PassItem(
     }
     val aosLosFormat = stringResource(id = R.string.pass_aosLos)
     val satIdStr = stringResource(R.string.pass_satId, pass.catNum)
-    val idColor = MaterialTheme.colorScheme.primary
-    val nameColor = MaterialTheme.colorScheme.onSurface
+    val idColor = if (finished) PassGray else MaterialTheme.colorScheme.primary
+    val nameColor = if (finished) PassGray else MaterialTheme.colorScheme.onSurface
     val titleText = remember(satIdStr, pass.name, idColor, nameColor) {
         buildAnnotatedString {
             withStyle(SpanStyle(color = idColor)) { append("$satIdStr - ") }
@@ -347,7 +396,7 @@ private fun PassItem(
     val tleAgeDays = remember(pass.catNum, pass.aosTime) {
         (OrbitalData.timeToDaynum(timeNow.value) - pass.orbitalObject.data.epochDaynum).coerceAtLeast(0.0)
     }
-    val tleColor = when {
+    val tleColor = if (finished) PassGray else when {
         tleAgeDays < 3.0 -> Color(0xFF4CAF50)
         tleAgeDays < 7.0 -> Color(0xFFFFC107)
         else -> Color(0xFFF44336)
@@ -392,7 +441,11 @@ private fun PassItem(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                PassTimerChip(pass = pass, timeNow = timeNow)
+                if (finished) {
+                    Text(text = "Завершён", fontSize = 15.sp, color = PassGray)
+                } else {
+                    PassTimerChip(pass = pass, timeNow = timeNow)
+                }
                 Spacer(modifier = Modifier.weight(1f))
                 Text(
                     text = tleAgeStr,
@@ -410,11 +463,11 @@ private fun PassItem(
                     fontSize = 15.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = bodyColor,
                     modifier = Modifier.weight(1f)
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    val elevColor = elevationColor(pass.maxElevation)
+                    val elevColor = if (finished) PassGray else elevationColor(pass.maxElevation)
                     Icon(
                         painter = painterResource(id = R.drawable.ic_elevation),
                         contentDescription = null,
@@ -432,7 +485,7 @@ private fun PassItem(
                     fontSize = 15.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = bodyColor,
                     textAlign = TextAlign.End,
                     modifier = Modifier.weight(1f)
                 )
@@ -447,7 +500,7 @@ private fun PassItem(
                     Text(
                         text = aosTimeStr,
                         fontSize = 15.sp,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = bodyColor
                     )
                     PassProgressBar(
                         pass = pass,
@@ -457,7 +510,7 @@ private fun PassItem(
                     Text(
                         text = losTimeStr,
                         fontSize = 15.sp,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = bodyColor
                     )
                 }
             }
