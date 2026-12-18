@@ -223,13 +223,6 @@ private fun SettingsScreen(uiState: SettingsState, onAction: (SettingsAction) ->
                 )
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
-                OutputCard(
-                    onNetworkClick = permissions.launchNetwork,
-                    onBluetoothClick = permissions.launchBluetooth,
-                    onRadioControlClick = { dialogs.radioControl = true }
-                )
-            }
-            item(span = { GridItemSpan(maxLineSpan) }) {
                 OtherCard(uiState.otherSettings, onAction)
             }
         }
